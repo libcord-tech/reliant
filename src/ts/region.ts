@@ -31,6 +31,33 @@
     detaggingDiv.setAttribute
     ('style', 'background-color: #1F202D; color: #fff; position: fixed; right: 0px; bottom: 0px; z-index: 9999;');
 
+    let officerBoxes = document.querySelectorAll('.officerbox');
+    for (const box of officerBoxes) {
+        let quietLink = box.querySelector('.quietlink');
+        if (quietLink === null)
+            continue;
+        else if (quietLink.innerHTML.indexOf('Governor') !== -1)
+            continue;
+        else if (quietLink.innerHTML.indexOf('WA Delegate') !== -1)
+            continue;
+        let dismissButton = document.createElement("button");
+        dismissButton.innerText = "Set Dismiss on Update";
+        dismissButton.value = "0";
+        dismissButton.classList.add("dismiss-btn", "button", "remove", "danger");
+        dismissButton.onclick = (e) => {
+            if ((e.target as HTMLButtonElement).value == "0") {
+                dismissButton.innerText = "Unset Dismiss on Update";
+                dismissButton.value = "1";
+                dismissButton.classList.remove("remove", "danger");
+            } else {
+                dismissButton.innerText = "Set Dismiss on Update";
+                dismissButton.value = "0";
+                dismissButton.classList.add("remove", "danger");
+            }
+        }
+        box.appendChild(dismissButton);
+    }
+
     let endorseList: HTMLUListElement;
     let regionalOfficersToDismiss: string[] = [];
 
@@ -96,11 +123,10 @@
             regionalOfficersToDismiss = [];
             for (let i = 0; i !== officerBoxes.length; i++) {
                 let quietLink = officerBoxes[i].querySelector('.quietlink');
-                if (quietLink === null)
+                let dismissButton = officerBoxes[i].querySelector('button.dismiss-btn') as HTMLButtonElement;
+                if (quietLink === null || dismissButton === null)
                     continue;
-                else if (quietLink.innerHTML.indexOf('Governor') !== -1)
-                    continue;
-                else if (quietLink.innerHTML.indexOf('WA Delegate') !== -1)
+                else if (dismissButton.value !== "1")
                     continue;
                 let officerName = delegateRegex.exec(officerBoxes[i].querySelector('.nlink')
                     .getAttribute('href'))[1];
