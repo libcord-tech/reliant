@@ -169,7 +169,7 @@
         format: (matches: RegExpMatchArray, buckets: string[]) => string;
         filter: (matches: RegExpMatchArray, buckets: string[], currentWA: string, trackedNations: string[]) => Promise<boolean>;
         // Add optional handler for additional processing
-        handler?: (matches: RegExpMatchArray) => void;
+        handler?: (matches: RegExpMatchArray, matchesFilter: boolean, buckets: string[], currentWA: string) => void;
     }
 
     const extractRegion = (buckets: string[]): string => {
@@ -182,6 +182,9 @@
 
     // Track timeout for updated nation highlighting
     let updHighlightTimeout: number | null = null;
+
+    // List of nations we want to endorse while in the same region
+    let friendlyWAs: Record<string, string> = {};
 
     // Event patterns configuration
     const eventPatterns: Record<string, EventPattern> = {
@@ -210,9 +213,14 @@
                 }
                 return false;
             },
-            handler: async (matches) => {
+            handler: async (matches, matchesFilter, _, currentWA) => {
                 // (document.querySelector('#chasing-button') as HTMLInputElement).setAttribute('data-moveregion', matches[3]);
-                await playMoveSuccessSound();
+                if (matchesFilter) await playMoveSuccessSound();
+
+                if (Object.keys(friendlyWAs).includes(matches[1])) {
+                    friendlyWAs[matches[1]] = matches[3]; // Update region
+                    await updateEndorsableNations();
+                }
             }
         },
         ADMISSION: {
@@ -240,6 +248,15 @@
                 }
                 return false;
             },
+            handler: async (matches, _, buckets, currentWA) => {
+                const region = canonicalize(extractRegion(buckets));
+                const jumpPoint = await getStorageValue('jumppoint') || 'eta';
+
+                if (region === jumpPoint && matches[1] !== currentWA) {
+                    friendlyWAs[matches[1]] = region; // Add nation to endorse
+                    await updateEndorsableNations();
+                }
+            }
         },
         ENDORSEMENT: {
             regex: /@@([^@]+)@@ endorsed @@([^@]+)@@/,
@@ -273,6 +290,12 @@
                 const trackWorldMembers: boolean = await getStorageValue('trackworldmembers') || false;
                 return trackWorldMembers || matches[1] == currentWA || trackedNations.indexOf(matches[1]) !== -1;
             },
+            handler: async (matches, _m, _b, _c) => {
+                if (Object.keys(friendlyWAs).includes(matches[1])) {
+                    delete friendlyWAs[matches[1]];
+                    await updateEndorsableNations();
+                }
+            }
         },
         INFLUENCE: {
             regex: /@@([^@]+)@@'s influence in %%([^@]+)%% rose from "[^@]+" to "[^@]+"/,
@@ -368,12 +391,14 @@
             // Try each pattern until we find a match
             for (const pattern of Object.values(eventPatterns)) {
                 const match = data.str.match(pattern.regex);
-                if (match && await pattern.filter(match, data.buckets, currentWA, trackedNations)) {
-                    const reportElement = appendReport(pattern.format(match, data.buckets));
+                if (match) {
+                    const matchesFilter = await pattern.filter(match, data.buckets, currentWA, trackedNations);
                     // Move region handler
-                    if (pattern.handler) {
-                        pattern.handler(match);
-                    }
+                    if (pattern.handler)
+                        pattern.handler(match, matchesFilter, data.buckets, currentWA);
+                    if (!matchesFilter)
+                        return;
+                    const reportElement = appendReport(pattern.format(match, data.buckets));
                     const sseTimeout = Number(await getStorageValue('ssetimeout')) * 1000;
                     if (sseTimeout) {
                         setTimeout(() => {
@@ -542,10 +567,80 @@
     let nationsEndorsed: string[] = [];
     let moveCounts: object = {};
     let lastMoveSoundTime: number = 0;
+    let firstEndorseRefresh: boolean = true;
+    let endorseRefreshLocked: boolean = false;
 
     /*
      * Helpers
      */
+
+    async function updateEndorsableNations(): Promise<void>
+    {
+        // Currently endorsing a nation (or refreshing the endorsement list, 
+        // if this is the first time clicking the Refresh button)
+        if (endorseRefreshLocked) return;
+
+        let region = currentRegion.innerHTML;
+        if (region === "N/A")
+            region = await getStorageValue("jumppoint") || "eta";
+
+        const currentWA = await getStorageValue('currentwa');
+
+        const matchingNations: string[] = Object.entries(friendlyWAs).filter(([n, r]) => {
+            return !nationsEndorsed.includes(n) && region == r && n != currentWA;
+        }).map(([nation, _]) => nation);
+
+        nationsToEndorse.innerHTML = "";
+
+        for (const nationName of matchingNations) {
+            function onEndorseClick(e: MouseEvent)
+            {
+                chrome.storage.local.get('localid', async (localidresult) =>
+                {
+                    if ((e.target as HTMLInputElement).getAttribute('data-updatedlocalid') === '1') {
+                        endorseRefreshLocked = true;
+                        const localId = localidresult.localid;
+                        let formData = new FormData();
+                        formData.set('nation', nationName);
+                        formData.set('localid', localId);
+                        formData.set('action', 'endorse');
+                        let endorseResponse = await makeAjaxQuery('/cgi-bin/endorse.cgi', 'POST', formData);
+                        if (endorseResponse.indexOf('Failed security check.') !== -1) {
+                            status.innerHTML = `Failed to endorse ${nationName}.`;
+                            (e.target as HTMLInputElement).setAttribute('data-updatedlocalid', '0');
+                        }
+                        else if (endorseResponse.indexOf('Both nations must reside in the same region') !== -1) {
+                            status.innerHTML = `Failed to endorse ${nationName} (different region).`;
+                            (e.target as HTMLInputElement).setAttribute('data-clicked', '1');
+                        }
+                        else {
+                            (e.target as HTMLInputElement).setAttribute('data-clicked', '1');
+                            status.innerHTML = `Endorsed ${nationName}.`;
+                            nationsEndorsed.push(nationName);
+                        }
+                        endorseRefreshLocked = false;
+                        await updateEndorsableNations();
+                    }
+                    else {
+                        (document.querySelector('#update-localid') as HTMLInputElement).click();
+                        (e.target as HTMLInputElement).setAttribute('data-updatedlocalid', '1');
+                    }
+                });
+            }
+
+            let endorseButton: HTMLInputElement = document.createElement('input');
+            endorseButton.setAttribute('type', 'button');
+            endorseButton.setAttribute('data-clicked', '0');
+            endorseButton.setAttribute('class', 'ajaxbutton endorse');
+            endorseButton.setAttribute('value', `Endorse ${pretty(nationName)}`);
+            endorseButton.setAttribute('data-endorsenation', nationName);
+            endorseButton.setAttribute('data-updatedlocalid', '1');
+            endorseButton.addEventListener('click', onEndorseClick);
+            let endorseLi = document.createElement('li');
+            endorseLi.appendChild(endorseButton);
+            nationsToEndorse.appendChild(endorseLi);
+        }
+    }
 
     async function manualLocalIdUpdate(e: MouseEvent): Promise<void>
     {
@@ -568,6 +663,7 @@
         let regionNameRegex = new RegExp('<li id="panelregionbar"><a href="region=([A-Za-z0-9_-]+?)">')
         await setStorageValue('currentwa', nationNameRegex.exec(response)[1]);
         currentRegion.innerHTML = regionNameRegex.exec(response)[1];
+        await updateEndorsableNations();
     }
 
     async function playMoveSuccessSound(): Promise<void>
@@ -645,7 +741,6 @@
             document.querySelector('#last-wa-update').innerHTML = 'N/A';
             nationsToEndorse.innerHTML = '';
             nationsToDossier.innerHTML = '';
-            nationsEndorsed = [];
 
             let storedSwitchers: Switcher[] = result.switchers;
             if (typeof storedSwitchers === 'undefined')
@@ -658,10 +753,12 @@
                 freshlyAdmitted = true;
                 status.innerHTML = `Admitted to the WA on ${storedSwitchers[0].name}.`;
                 await chrome.storage.local.set({'currentwa': storedSwitchers[0].name});
+                nationsEndorsed = [];
                 nationsTracked = [];
                 await chrome.storage.local.set({ trackednations: [] });
                 getChk(response);
                 storedSwitchers.shift();
+                await updateEndorsableNations();
             }
             else if (response.indexOf('Another WA member nation is currently using the same email address') !== -1)
                 status.innerHTML = `Error admitting to the WA on ${storedSwitchers[0].name} (nation already in WA).`;
@@ -673,12 +770,19 @@
         });
     }
 
-    function refreshEndorse(e: MouseEvent): void
+    async function refreshEndorse(e: MouseEvent): Promise<void>
     {
+        if (!firstEndorseRefresh) {
+            endorseRefreshLocked = false;
+            await updateEndorsableNations();
+            return;
+        }
+
         const clickedButton = e.target as HTMLInputElement;
         const jpHappenings = document.querySelector('#jp-happenings');
         nationsToEndorse.innerHTML = '';
         jpHappenings.innerHTML = '';
+        endorseRefreshLocked = true;
         chrome.storage.local.get(['jumppoint', 'endorsehappeningscount', 'currentwa', 'endorsekeywords'], async (result) =>
         {
             let endorseKeywords: string[] = [];
@@ -720,55 +824,16 @@
                     resigned.push(nationName);
                 }
                 else if (happeningsText[i].indexOf('was admitted') !== -1) {
-                    if (resigned.indexOf(nationName) === -1) {
-                        function onEndorseClick(e: MouseEvent)
-                        {
-                            chrome.storage.local.get('localid', async (localidresult) =>
-                            {
-                                if ((e.target as HTMLInputElement).getAttribute('data-updatedlocalid') === '1') {
-                                    const localId = localidresult.localid;
-                                    let formData = new FormData();
-                                    formData.set('nation', nationName);
-                                    formData.set('localid', localId);
-                                    formData.set('action', 'endorse');
-                                    let endorseResponse = await makeAjaxQuery('/cgi-bin/endorse.cgi', 'POST', formData);
-                                    if (endorseResponse.indexOf('Failed security check.') !== -1) {
-                                        status.innerHTML = `Failed to endorse ${nationName}.`;
-                                        (e.target as HTMLInputElement).setAttribute('data-updatedlocalid', '0');
-                                    }
-                                    else if (endorseResponse.indexOf('Both nations must reside in the same region') !== -1) {
-                                        status.innerHTML = `Failed to endorse ${nationName} (different region).`;
-                                        (e.target as HTMLInputElement).setAttribute('data-clicked', '1');
-                                        (e.target as HTMLInputElement).parentElement.removeChild(e.target as HTMLInputElement);
-                                    }
-                                    else {
-                                        (e.target as HTMLInputElement).setAttribute('data-clicked', '1');
-                                        status.innerHTML = `Endorsed ${nationName}.`;
-                                        nationsEndorsed.push(nationName);
-                                        (e.target as HTMLInputElement).parentElement.removeChild(e.target as HTMLInputElement);
-                                    }
-                                }
-                                else {
-                                    (document.querySelector('#update-localid') as HTMLInputElement).click();
-                                    (e.target as HTMLInputElement).setAttribute('data-updatedlocalid', '1');
-                                }
-                            });
-                        }
-
-                        let endorseButton: Element = document.createElement('input');
-                        endorseButton.setAttribute('type', 'button');
-                        endorseButton.setAttribute('data-clicked', '0');
-                        endorseButton.setAttribute('class', 'ajaxbutton endorse');
-                        endorseButton.setAttribute('value', `Endorse ${pretty(nationName)}`);
-                        endorseButton.setAttribute('data-endorsenation', nationName);
-                        endorseButton.setAttribute('data-updatedlocalid', '1');
-                        endorseButton.addEventListener('click', onEndorseClick);
-                        let endorseLi = document.createElement('li');
-                        endorseLi.appendChild(endorseButton);
-                        nationsToEndorse.appendChild(endorseLi);
+                    if (resigned.indexOf(nationName) === -1 
+                        && !Object.keys(friendlyWAs).includes(canonicalize(nationName))) {
+                        friendlyWAs[canonicalize(nationName)] = jumpPoint;
                     }
                 }
             }
+
+            endorseRefreshLocked = false;
+            firstEndorseRefresh = false;
+            await updateEndorsableNations();
         });
     }
 
@@ -913,6 +978,7 @@
                     else {
                         status.innerHTML = `Moved to ${moveRegion}`;
                         currentRegion.innerHTML = moveRegion;
+                        await updateEndorsableNations();
                     }
                     (e.target as HTMLInputElement).value = 'Update Localid';
                 });
@@ -1057,6 +1123,7 @@
                     currentRegion.innerHTML = moveRegion;
                     document.querySelector('#wa-delegate').innerHTML = 'N/A';
                     document.querySelector('#last-wa-update').innerHTML = 'N/A';
+                    await updateEndorsableNations();
                     // Wait for next keypress
                     await updateOccupationSequence('awaiting-localid');
                 }
@@ -1136,6 +1203,7 @@
                 else {
                     status.innerHTML = `Moved to ${moveRegion}`;
                     currentRegion.innerHTML = moveRegion;
+                    await updateEndorsableNations();
                 }
                 (e.target as HTMLInputElement).value = 'Update Localid';
                 (e.target as HTMLInputElement).setAttribute('data-moveregion', '');
@@ -1302,6 +1370,7 @@
         let responseElement = document.createRange().createContextualFragment(response);
         let regionHref = (responseElement.querySelector('#panelregionbar > a') as HTMLAnchorElement).href;
         currentRegion.innerHTML = new RegExp('region=([A-Za-z0-9_]+)').exec(regionHref)[1];
+        await updateEndorsableNations();
     }
 
     async function endorseDelegate(e: MouseEvent): Promise<void>
