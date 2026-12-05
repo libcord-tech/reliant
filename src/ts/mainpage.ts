@@ -251,8 +251,9 @@
             handler: async (matches, _, buckets, currentWA) => {
                 const region = canonicalize(extractRegion(buckets));
                 const jumpPoint = await getStorageValue('jumppoint') || 'eta';
+                const switchers: string[] = (await getStorageValue('switchers') || []).map((s: Switcher) => s.name);
 
-                if (region === jumpPoint && matches[1] !== currentWA) {
+                if (region === jumpPoint && matches[1] !== currentWA && !switchers.includes(matches[1])) {
                     friendlyWAs[matches[1]] = region; // Add nation to endorse
                     await updateEndorsableNations();
                 }
@@ -584,10 +585,10 @@
         if (region === "N/A")
             region = await getStorageValue("jumppoint") || "eta";
 
-        const currentWA = await getStorageValue('currentwa');
+        const currentWA: string = await getStorageValue('currentwa');
 
         const matchingNations: string[] = Object.entries(friendlyWAs).filter(([n, r]) => {
-            return !nationsEndorsed.includes(n) && region == r && n != currentWA;
+            return !nationsEndorsed.includes(n) && region === r && n !== currentWA;
         }).map(([nation, _]) => nation);
 
         nationsToEndorse.innerHTML = "";
