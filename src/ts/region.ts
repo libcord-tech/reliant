@@ -31,19 +31,24 @@
     detaggingDiv.setAttribute
     ('style', 'background-color: #1F202D; color: #fff; position: fixed; right: 0px; bottom: 0px; z-index: 9999;');
 
+    const autodismissKeywords: string[] = (await getStorageValue('autodismisskeywords')) || [];
     let officerBoxes = document.querySelectorAll('.officerbox');
     for (const box of officerBoxes) {
-        let quietLink = box.querySelector('.quietlink');
+        let quietLink = box.querySelector('.quietlink') as HTMLLinkElement;
         if (quietLink === null)
             continue;
-        else if (quietLink.innerHTML.indexOf('Governor') !== -1)
+        let officeName = quietLink.innerText;
+        if (officeName.indexOf('Governor') !== -1)
             continue;
-        else if (quietLink.innerHTML.indexOf('WA Delegate') !== -1)
+        else if (officeName.indexOf('WA Delegate') !== -1)
             continue;
         let dismissButton = document.createElement("button");
-        dismissButton.innerText = "Set Dismiss on Update";
-        dismissButton.value = "0";
-        dismissButton.classList.add("dismiss-btn", "button", "remove", "danger");
+        let autodismiss = autodismissKeywords.map((keyword) => officeName.toLowerCase().includes(keyword)).includes(true);
+        dismissButton.innerText = autodismiss ? "Unset Dismiss on Update" : "Set Dismiss on Update";
+        dismissButton.value = autodismiss ? "1" : "0";
+        dismissButton.classList.add("dismiss-btn", "button");
+        if (!autodismiss)
+            dismissButton.classList.add("remove", "danger");
         dismissButton.onclick = (e) => {
             if ((e.target as HTMLButtonElement).value == "0") {
                 dismissButton.innerText = "Unset Dismiss on Update";
