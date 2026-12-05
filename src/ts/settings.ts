@@ -74,6 +74,16 @@ a dossier button on the main page. Useful for chasing specific teams. <b>Leave b
 <input type="button" id="set-endorse-keywords" value="Set">
 </fieldset>
 <fieldset>
+<legend>Auto-Dismiss Regional Officers</legend>
+<p>Enter a list of regional officer name keywords to automatically dismiss when detagging.
+Any nation that doesn't match can still manually be set to dismiss by clicking the "Set Dismiss on Update" button.</p>
+<p>
+<textarea id="autodismiss-keywords"></textarea>
+</p>
+<input type="button" id="set-autodismiss-keywords" value="Set">
+<p id="current-autodismiss-keywords"></p>
+</fieldset>
+<fieldset>
 <legend>Background Image</legend>
 <input type="file" id="new-background-image">
 <br/>
@@ -288,6 +298,7 @@ document.querySelector('#clear-wa-apps').addEventListener('click', clearStoredWa
 document.querySelector('#set-blocked-regions').addEventListener('click', setBlockedRegions);
 document.querySelector('#set-dossier-keywords').addEventListener('click', setDossierKeywords);
 document.querySelector('#set-endorse-keywords').addEventListener('click', setEndorseKeywords);
+document.querySelector('#set-autodismiss-keywords').addEventListener('click', setAutodismissKeywords);
 document.querySelector('#find-wa').addEventListener('click', findMyWa);
 document.querySelector('#set-background-image').addEventListener('click', setBackgroundImage);
 document.querySelector('#unset-background-image').addEventListener('click', unsetBackgroundImage);
@@ -527,6 +538,16 @@ function setEndorseKeywords(e: MouseEvent): void
     notyf.success(`Set endorse keywords.`);
 }
 
+function setAutodismissKeywords(e: MouseEvent): void
+{
+    let autodismissKeywords: string[] = (document.querySelector('#autodismiss-keywords') as HTMLTextAreaElement)
+        .value.split('\n');
+    for (let i = 0; i !== autodismissKeywords.length; i++)
+        autodismissKeywords[i] = autodismissKeywords[i].toLowerCase();
+    chrome.storage.local.set({'autodismisskeywords': autodismissKeywords});
+    notyf.success(`Set auto-dismiss keywords.`);
+}
+
 async function findMyWa(e: MouseEvent): Promise<void>
 {
     // It wouldn't work using fetch/makeAjaxQuery, I seriously have no idea why - Haku
@@ -738,6 +759,7 @@ chrome.storage.local.get('switchers', (result) => {
             getCurrentKey('blockedregions'),
             getCurrentKey('dossierkeywords'),
             getCurrentKey('endorsekeywords'),
+            getCurrentKey('autodismisskeywords'),
             getCurrentKey('occupationmode'),
             getCurrentKey('moveSoundEnabled'),
             getCurrentKey('moveSoundVolume'),
@@ -755,15 +777,16 @@ chrome.storage.local.get('switchers', (result) => {
         const blockedRegions = currentSettings[3] ?? [];
         const dossierKeywords = currentSettings[4] ?? [];
         const endorseKeywords = currentSettings[5] ?? [];
-        const occupationMode = currentSettings[6] ?? false;
-        const moveSoundEnabled = currentSettings[7] ?? false;
-        const moveSoundVolume = currentSettings[8] ?? 50;
-        const customMoveSound = currentSettings[9];
-        const loginLandingPage = normalizeLandingPage(currentSettings[10]) || 'page=un';
-        const selfEndosHidden = currentSettings[11] ?? false;
-        const otherEndosHidden = currentSettings[12] ?? false;
-        const admitsHidden = currentSettings[13] ?? false;
-        const movesHidden = currentSettings[14] ?? false;
+        const autodismissKeywords = currentSettings[6] ?? [];
+        const occupationMode = currentSettings[7] ?? false;
+        const moveSoundEnabled = currentSettings[8] ?? false;
+        const moveSoundVolume = currentSettings[9] ?? 50;
+        const customMoveSound = currentSettings[10];
+        const loginLandingPage = normalizeLandingPage(currentSettings[11]) || 'page=un';
+        const selfEndosHidden = currentSettings[12] ?? false;
+        const otherEndosHidden = currentSettings[13] ?? false;
+        const admitsHidden = currentSettings[14] ?? false;
+        const movesHidden = currentSettings[15] ?? false;
         
         for (let i = 0; i !== blockedRegions.length; i++)
             document.querySelector('#current-blocked-regions').innerHTML += `${blockedRegions[i]}<br>`;
@@ -771,6 +794,8 @@ chrome.storage.local.get('switchers', (result) => {
             document.querySelector('#current-dossier-keywords').innerHTML += `<b>${dossierKeywords[i]}</b><br>`;
         for (let i = 0; i !== endorseKeywords.length; i++)
             (document.querySelector('#endorse-keywords') as HTMLTextAreaElement).value += `${endorseKeywords[i]}\n`;
+        for (let i = 0; i !== autodismissKeywords.length; i++)
+            document.querySelector('#current-autodismiss-keywords').innerHTML += `<b>${autodismissKeywords[i]}</b><br>`;
         
         (document.querySelector('#occupation-mode-toggle') as HTMLInputElement).checked = Boolean(occupationMode);
         document.querySelector('#current-occupation-mode').innerHTML = occupationMode ? 'Enabled' : 'Disabled';
